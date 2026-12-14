@@ -13,6 +13,15 @@
 <a href="https://discord.gg/projectdiscovery"><img src="https://img.shields.io/discord/695645237418131507.svg?logo=discord"></a>
 </p>
 
+## Changes in this fork
+
+This is a fork of [projectdiscovery/dnsx](https://github.com/projectdiscovery/dnsx) by ProjectDiscovery, used under its MIT licence. Two things are changed here, each in its own commit:
+
+- Resolver files may contain comments. A line starting with `#` is dropped instead of being sent to the resolver pool as if it were an address, and a trailing `# comment` after an address is stripped. Before this, a resolver list copied from a public collection either failed to resolve anything or reported every domain as unresolvable, with a warning that suggested raising the retry count.
+- The documented default for `-trace-max-recursion` now matches the code. The README claimed 32767 and the flag has always defaulted to 255 (issue [#1134](https://github.com/projectdiscovery/dnsx/issues/1134)). 255 is a sensible cap for a name that can be at most 255 octets, so the documentation was the part that was wrong.
+
+The rest of this README is upstream's.
+
 <p align="center">
   <a href="#features">Features</a> •
   <a href="#installation-instructions">Installation</a> •
@@ -48,7 +57,7 @@
 # Installation Instructions
 
 
-`dnsx` requires **go1.21** to install successfully. Run the following command to install the latest version: 
+`dnsx` requires **go1.26.12** to install successfully. Run the following command to install the latest version: 
 
 ```sh
 go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
@@ -96,6 +105,7 @@ PROBE:
 RATE-LIMIT:
    -t, -threads int      number of concurrent threads to use (default 100)
    -rl, -rate-limit int  number of dns request/second to make (disabled as default) (default -1)
+   -mh, -max-hosts int   maximum hosts expanded from a single CIDR or ASN (default: no limit)
 
 UPDATE:
    -up, -update                 update dnsx to latest version
@@ -120,7 +130,7 @@ OPTIMIZATION:
    -retry int                number of dns attempts to make (must be at least 1) (default 2)
    -hf, -hostsfile           use system host file
    -trace                    perform dns tracing
-   -trace-max-recursion int  Max recursion for dns trace (default 32767)
+   -trace-max-recursion int  Max recursion for dns trace (default 255)
    -resume                   resume existing scan
    -stream                   stream mode (wordlist, wildcard, stats and stop/resume will be disabled)
    -timeout value            maximum time to wait for a DNS query to complete (default 3s)
@@ -129,7 +139,7 @@ CONFIGURATIONS:
    -auth                         configure projectdiscovery cloud (pdcp) api key (default true)
    -r, -resolver string          list of resolvers to use (file or comma separated)
    -wt, -wildcard-threshold int  wildcard filter threshold (default 5)
-   -auto-wildcard                automatically detect wildcard domains for filtering
+   -aw, -auto-wildcard           automatically detect wildcard domains for filtering
    -wd, -wildcard-domain string  domain name for manual wildcard filtering (mutually exclusive with -auto-wildcard; other flags will be ignored - json output recommended)
 ```
 
