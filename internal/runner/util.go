@@ -2,11 +2,14 @@ package runner
 
 import (
 	"fmt"
+	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	fileutil "github.com/projectdiscovery/utils/file"
+	iputil "github.com/projectdiscovery/utils/ip"
 )
 
 const (
@@ -14,6 +17,9 @@ const (
 	Comma       = ","
 	NewLine     = "\n"
 )
+
+// colorCodes matches the SGR escape sequences aurora adds for colored output.
+var colorCodes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func linesInFile(fileName string) ([]string, error) {
 	var result []string
@@ -50,8 +56,61 @@ func extractDomain(URL string) string {
 	return u.Hostname()
 }
 
+// inputHost returns the host that the worker resolves for an input line.
+func inputHost(item string) string {
+	if isURL(item) {
+		return extractDomain(item)
+	}
+	return normalizeHost(item)
+}
+
+// classlessReverseName matches an RFC 2317 classless reverse name, with an
+// optional port: numeric labels, one "<first>/<prefix length>" label, then
+// in-addr.arpa (1.0/25.2.0.192.in-addr.arpa, with or without a trailing dot).
+var classlessReverseName = regexp.MustCompile(`(?i)^((?:\d+\.)*\d+/\d+(?:\.\d+)*\.in-addr\.arpa\.?)(?::\d+)?$`)
+
+// normalizeHost reduces an input item to the bare host to resolve. Input
+// lines produced by other tools often carry a port and/or path suffix
+// (e.g. naabu prints "host:port"), which the resolver cannot answer for.
+// Bare IPv6 literals (which contain no port) are returned unchanged.
+func normalizeHost(item string) string {
+	// RFC 2317 classless reverse zones put "/" inside a label
+	// (1.0/25.2.0.192.in-addr.arpa), so these names are already bare hosts. Only
+	// that syntax is kept: a path that happens to end in ".arpa" is still a path.
+	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
+		return m[1]
+	}
+	// Drop any path component.
+	if i := strings.IndexByte(item, '/'); i >= 0 {
+		item = item[:i]
+	}
+	// Drop any port. SplitHostPort handles the bracketed IPv6 form; a bare
+	// IPv6 literal makes it fail, in which case the input is kept as is.
+	if host, _, err := net.SplitHostPort(item); err == nil {
+		item = host
+	}
+	// Unwrap a bracketed IPv6 literal.
+	item = strings.TrimPrefix(item, "[")
+	item = strings.TrimSuffix(item, "]")
+	return item
+}
+
+// prepareResolver returns the resolver with the default DNS port added, or an
+// empty string for an entry callers should skip.
+//
+// Resolver lists are usually maintained by hand or copied from a public
+// collection, and those files carry comments ("# Cloudflare"). A comment is not
+// an address, so it is dropped here rather than being handed to the resolver
+// pool, where it turns into a name that never answers and a scan that reports
+// every domain as unresolvable.
 func prepareResolver(resolver string) string {
+	if i := strings.IndexByte(resolver, '#'); i >= 0 {
+		resolver = resolver[:i]
+	}
 	resolver = strings.TrimSpace(resolver)
+	if resolver == "" {
+		return ""
+	}
 	if !strings.Contains(resolver, ":") {
 		resolver += ":53"
 	}
@@ -66,4 +125,44 @@ func fmtDuration(d time.Duration) string {
 	d -= m * time.Minute
 	s := d / time.Second
 	return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+}
+
+func asnLookupTargets(input string, a, aaaa []string) []string {
+	targets := make([]string, 0, len(a)+len(aaaa)+1)
+	seen := make(map[string]struct{}, cap(targets))
+	add := func(ip string) {
+		key := ip
+		if parsed := net.ParseIP(ip); parsed != nil {
+			key = parsed.String()
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, ip)
+	}
+	if iputil.IsIP(input) {
+		add(input)
+	}
+	for _, ip := range a {
+		add(ip)
+	}
+	for _, ip := range aaaa {
+		add(ip)
+	}
+	return targets
+}
+
+func uniqueCIDRs(cidrs []*net.IPNet) []string {
+	out := make([]string, 0, len(cidrs))
+	seen := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		key := cidr.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+	return out
 }
